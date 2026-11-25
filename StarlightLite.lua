@@ -917,7 +917,7 @@ local function deepCopy(tbl)
 	return copy
 end
 Starlight.Themes = Themes
-Starlight.CurrentTheme = deepCopy(Themes.Starlight)
+Starlight.CurrentTheme = deepCopy(Themes["Tokyo Night"]) -- Lite: VaderHug's default theme
 
 --//ENDSUBSECTION
 
@@ -1397,6 +1397,101 @@ setmetatable(TransparencyValues, {
 
 local oldSizeX, oldSizeY, oldPosX, oldPosY
 
+-- Lite: VaderHug's logo and mascot, like VaderUI: downloaded from GitHub once, cached in the workspace (the same files
+-- VaderUI uses) and shown through getcustomasset. CreateWindow takes Logo / Mascot (a URL, asset id or file; Mascot =
+-- false for none) and MascotTransparency; an Icon asset id still wins for the logo
+local VaderImages = {
+	Logo = "https://github.com/DONUT6599/ddgdhdf/blob/main/Asset_1.png?raw=true",
+	Mascot = "https://github.com/DONUT6599/ddgdhdf/blob/main/%E0%B9%84%E0%B8%A1%E0%B9%88%E0%B8%A1%E0%B8%B5%E0%B8%8A%E0%B8%B7%E0%B9%88%E0%B8%AD%20114_20260915013214.png?raw=true",
+}
+function VaderImages.IsImageData(Data)
+	if type(Data) ~= "string" or #Data < 100 then
+		return false
+	end
+	if Data:sub(1, 8) == "\137PNG\r\n\26\n" then
+		return Data:sub(-8, -5) == "IEND"
+	end
+	return Data:sub(1, 3) == "\255\216\255" or Data:sub(1, 4) == "GIF8" or (Data:sub(1, 4) == "RIFF" and Data:sub(9, 12) == "WEBP")
+end
+-- getcustomasset closes Roblox outright on some PCs, with no error to catch (a VaderUI customer's, 2026-11-13). A flag
+-- file says "running" while a call is in there: a launch that finds it still saying so goes without pictures on this
+-- PC from then on (delete VaderUI_asset_check.txt to try again). Shared with VaderUI
+function VaderImages.SafeAsset(path)
+	local get = getcustomasset or getsynasset
+	if not (get and isfile and readfile and writefile) then return nil end
+	local okFlag, flag = pcall(function() return isfile("VaderUI_asset_check.txt") and readfile("VaderUI_asset_check.txt") end)
+	if okFlag and flag == "running" then return nil end
+	pcall(writefile, "VaderUI_asset_check.txt", "running")
+	local ok, id = pcall(get, path)
+	pcall(writefile, "VaderUI_asset_check.txt", "done")
+	return ok and id or nil
+end
+function VaderImages.Resolve(Source, CacheName)
+	if type(Source) == "number" or (type(Source) == "string" and tonumber(Source)) then
+		return "rbxassetid://" .. Source
+	end
+	if type(Source) ~= "string" or Source == "" then
+		return nil
+	end
+	if Source:match("^rbx") then
+		return Source
+	end
+	if (getcustomasset or getsynasset) == nil or isfile == nil then
+		return nil
+	end
+	-- only a real image file may reach getcustomasset: a cut-off download or a saved error page crashes the client
+	local function Cached(Path)
+		if not isfile(Path) then
+			return false
+		end
+		if readfile == nil then
+			return true
+		end
+		local ok, Data = pcall(readfile, Path)
+		return ok and VaderImages.IsImageData(Data)
+	end
+	local Path = Source
+	if Source:match("^https?://") then
+		Path = CacheName
+		if not Cached(Path) then
+			local ok, Data = pcall(game.HttpGet, game, Source)
+			if not ok or writefile == nil or not VaderImages.IsImageData(Data) then
+				if delfile and isfile(Path) then
+					pcall(delfile, Path)
+				end
+				return nil
+			end
+			writefile(Path, Data)
+		end
+	elseif not Cached(Path) then
+		return nil
+	end
+	return VaderImages.SafeAsset(Path)
+end
+
+-- Lite: what Hide / Unhide fade. Only the open tab's page of the window: the other tabs' pages are off screen, so they
+-- keep their looks and come back as they were (upstream faded every element of every tab, thousands of tweens in one
+-- frame on each hide and show). Anything that isn't the window: all of it, like upstream
+local function FadeTargets(Interface)
+	local tab = Starlight.Window and Starlight.Window.CurrentTab
+	local page = tab and tab.Instances and tab.Instances.Page
+	local pages = page and page.Parent
+	if not (pages and pages:IsDescendantOf(Interface)) then
+		return Interface:GetDescendants()
+	end
+	local list = {}
+	local function walk(parent)
+		for _, child in parent:GetChildren() do
+			if not (parent == pages and child ~= page and child:IsA("GuiObject")) then
+				table.insert(list, child)
+				walk(child)
+			end
+		end
+	end
+	walk(Interface)
+	return list
+end
+
 -- Hides the given object
 local function Hide(Interface, JustHide: boolean?, Notify: boolean?, Bind: string?)
 	JustHide = JustHide or false
@@ -1405,7 +1500,7 @@ local function Hide(Interface, JustHide: boolean?, Notify: boolean?, Bind: strin
 	-- Clear Table
 	table.clear(TransparencyValues[Interface.Name])
 
-	for i, v in pairs(Interface:GetDescendants()) do
+	for i, v in FadeTargets(Interface) do
 		if
 			v.ClassName ~= "Folder"
 			and v.ClassName ~= "UICorner"
@@ -1589,7 +1684,7 @@ local function Unhide(Interface)
 		Interface.Visible = true
 	end
 
-	for i, v in pairs(Interface:GetDescendants()) do
+	for i, v in FadeTargets(Interface) do
 		if
 			v.ClassName ~= "Folder"
 			and v.ClassName ~= "UICorner"
@@ -1867,12 +1962,16 @@ local function AddToolTip(InfoStr, HoverInstance)
 			tooltip:Destroy()
 		end)
 
+		-- Lite: scrolling moves every element of the column; only one the mouse moved onto or off changes anything
 		HoverInstance:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
 			local p, pos, size = Mouse, HoverInstance.AbsolutePosition, HoverInstance.AbsoluteSize
-			if not (p.X >= pos.X and p.X <= pos.X + size.X and p.Y >= pos.Y and p.Y <= pos.Y + size.Y) then
-				stopHover()
-			else
-				startHover()
+			local inside = p.X >= pos.X and p.X <= pos.X + size.X and p.Y >= pos.Y and p.Y <= pos.Y + size.Y
+			if inside ~= IsHovering then
+				if inside then
+					startHover()
+				else
+					stopHover()
+				end
 			end
 		end)
 	end
@@ -2696,11 +2795,42 @@ function Starlight:CreateWindow(WindowSettings)
 			mainWindow.Size = UDim2.new(mainWindow.Size.X.Scale, mainWindow.Size.X.Offset, 0, GUICanvasSize.Y - 50)
 		end
 
-		mainWindow.Sidebar.Icon.Image = WindowSettings.Icon ~= nil and "rbxassetid://" .. WindowSettings.Icon or ""
+		-- Lite: the VaderHug logo by the title and on the reopen button unless an Icon is given
+		local logo = WindowSettings.Icon ~= nil and "rbxassetid://" .. WindowSettings.Icon
+			or VaderImages.Resolve(WindowSettings.Logo or VaderImages.Logo, "VaderUI_logo.png")
+		mainWindow.Sidebar.Icon.Image = logo or ""
 		mainWindow.Sidebar.Header.Text = WindowSettings.Name or ""
 		mainWindow.Content.Topbar.Headers.Subheader.Text = WindowSettings.Subtitle or ""
-		StarlightUI.MobileToggle.Image = WindowSettings.Icon ~= nil and "rbxassetid://" .. WindowSettings.Icon
-			or "rbxassetid://6031097229"
+		StarlightUI.MobileToggle.Image = logo or "rbxassetid://6031097229"
+
+		-- Lite: VaderHug's mascot in the bottom right of the content, behind the cards (VaderUI's look). Its
+		-- transparency: MascotTransparency, else the one VaderUI remembered (VaderUI_mascot_alpha.txt), else 0.5
+		local mascot = WindowSettings.Mascot ~= false
+			and VaderImages.Resolve(WindowSettings.Mascot or VaderImages.Mascot, "VaderUI_mascot.png")
+		if mascot then
+			local saved
+			if isfile and readfile and isfile("VaderUI_mascot_alpha.txt") then
+				local ok, text = pcall(readfile, "VaderUI_mascot_alpha.txt")
+				saved = ok and tonumber(text) or nil
+			end
+			local content = mainWindow.Content.ContentMain
+			local label = Instance.new("ImageLabel")
+			label.Name = "Mascot"
+			label.BackgroundTransparency = 1
+			label.AnchorPoint = Vector2.new(1, 1)
+			label.Position = UDim2.new(1, -4, 1, 0)
+			label.Size = UDim2.new(1, -8, 1, -8)
+			label.Image = mascot
+			label.ImageTransparency = math.clamp(WindowSettings.MascotTransparency or saved or 0.5, 0, 1)
+			label.ScaleType = Enum.ScaleType.Fit
+			label.ZIndex = content.ZIndex + 1 -- just above the content's own background (ZIndexBehavior Global)
+			local ratio = Instance.new("UIAspectRatioConstraint")
+			ratio.AspectRatio = 1462 / 2000
+			ratio.DominantAxis = Enum.DominantAxis.Height
+			ratio.Parent = label
+			label.Parent = content
+			Starlight.Window.Mascot = label
+		end
 
 		local size = mainWindow.Size
 		mainWindow.Size = WindowSettings.LoadingEnabled and UDim2.fromOffset(500, 325) or mainWindow.Size
@@ -3420,28 +3550,27 @@ function Starlight:CreateWindow(WindowSettings)
 		Tab.Instances.Page.Thumbnail.ImageLabel.Image =
 			Players:GetUserThumbnailAsync(Player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
 
-		task.spawn(function()
-			connections.__homeTabTime = RunService.RenderStepped:Connect(function()
-				local t = os.date("*t")
-				local hour = t.hour
+		-- Lite: the clock and greeting are set by the dashboard's twice-a-second loop below (upstream: every frame, forever)
+		local function updateClock()
+			local t = os.date("*t")
+			local hour = t.hour
 
-				local formatted = string.format("%02d : %02d : %02d", hour, t.min, t.sec)
-				local greetingString = ""
-				if hour >= 4 and hour < 12 then
-					greetingString = "Good Morning!"
-				elseif hour >= 12 and hour < 19 then
-					greetingString = "How's Your Day Going?"
-				elseif hour >= 19 and hour <= 23 then
-					greetingString = "Sweet Dreams."
-				else
-					greetingString = "Jeez you should be asleep..."
-				end
-				Tab.Instances.Page.playerUser.Text = `{greetingString} | {Player.Name}`
+			local formatted = string.format("%02d : %02d : %02d", hour, t.min, t.sec)
+			local greetingString = ""
+			if hour >= 4 and hour < 12 then
+				greetingString = "Good Morning!"
+			elseif hour >= 12 and hour < 19 then
+				greetingString = "How's Your Day Going?"
+			elseif hour >= 19 and hour <= 23 then
+				greetingString = "Sweet Dreams."
+			else
+				greetingString = "Jeez you should be asleep..."
+			end
+			Tab.Instances.Page.playerUser.Text = `{greetingString} | {Player.Name}`
 
-				Tab.Instances.Page.clock.Text =
-					`{formatted}\n{string.format("%02d / %02d / %02d", t.day, t.month, t.year % 100)}`
-			end)
-		end)
+			Tab.Instances.Page.clock.Text =
+				`{formatted}\n{string.format("%02d / %02d / %02d", t.day, t.month, t.year % 100)}`
+		end
 
 		for _, column in pairs(Tab.Instances.Page.Holder:GetChildren()) do
 			if column.ClassName ~= "Frame" then
@@ -3526,13 +3655,10 @@ function Starlight:CreateWindow(WindowSettings)
 			table.insert(connections, connection)
 		end
 
+		-- Lite: PerformanceStats.Ping is already the round trip in ms (upstream multiplied it by 200: 9011ms for 45)
 		local function getPing()
-			return math.round(((isStudio and Players.LocalPlayer:GetNetworkPing() or StatsService.PerformanceStats.Ping:GetValue()) * 2) / 0.01)
+			return math.round(isStudio and Players.LocalPlayer:GetNetworkPing() * 2000 or StatsService.PerformanceStats.Ping:GetValue())
 		end
-		local TimeFunction = RunService:IsRunning() and time or os.clock
-
-		local LastIteration, Start
-		local FrameUpdateTable = {}
 
 		local friendsCooldown = 0
 		local function checkFriends()
@@ -3582,21 +3708,15 @@ function Starlight:CreateWindow(WindowSettings)
 			end
 		end
 
-		local function HeartbeatUpdate()
-			LastIteration = TimeFunction()
-			for Index = #FrameUpdateTable, 1, -1 do
-				FrameUpdateTable[Index + 1] = FrameUpdateTable[Index] >= LastIteration - 1 and FrameUpdateTable[Index]
-					or nil
-			end
-
-			FrameUpdateTable[1] = LastIteration
+		-- Lite: FPS = frames counted since the last update; latency and "Playing for" change twice a second (upstream
+		-- rewrote these RichText labels every frame, forever, shifting a list of frame times to count FPS)
+		local frames, lastUpdate = 0, os.clock()
+		local function ServerUpdate()
+			local now = os.clock()
+			local fps = math.floor(frames / math.max(now - lastUpdate, 1e-3) + 0.5)
+			frames, lastUpdate = 0, now
 			Tab.Instances.Page.Holder.Left.Server.Frame.latency.Text =
-				`<font size="14" color="#FFF" weight="semibold">Latency</font>\n{tostring(
-					math.floor(
-						TimeFunction() - Start >= 1 and #FrameUpdateTable
-						or #FrameUpdateTable / (TimeFunction() - Start)
-					)
-				)} FPS\n{getPing()}ms`
+				`<font size="14" color="#FFF" weight="semibold">Latency</font>\n{fps} FPS\n{getPing()} ms`
 
 			local function convertToHMS(elapsed)
 				if elapsed <= 4 then
@@ -3610,7 +3730,7 @@ function Starlight:CreateWindow(WindowSettings)
 				end
 			end
 
-			Tab.Instances.Page.Holder.Left.Server.Frame.time.Text = '<font size="14" color="#FFF" weight="semibold">Players</font>\n'
+			Tab.Instances.Page.Holder.Left.Server.Frame.time.Text = '<font size="14" color="#FFF" weight="semibold">Playing for</font>\n'
 				.. convertToHMS(time())
 		end
 		
@@ -3622,8 +3742,16 @@ function Starlight:CreateWindow(WindowSettings)
 		end
 
 		checkFriends()
-		Start = TimeFunction()
-		connections.__fpscheck = RunService.Heartbeat:Connect(HeartbeatUpdate)
+		connections.__homeTabTime = RunService.Heartbeat:Connect(function()
+			frames += 1
+		end)
+		task.spawn(function()
+			while Tab.Instances.Page.Parent do
+				pcall(updateClock)
+				pcall(ServerUpdate)
+				task.wait(0.5)
+			end
+		end)
 
 		ThemeMethods.bindTheme(Tab.Instances.Button, "BackgroundColor3", "Backgrounds.Dark")
 		ThemeMethods.bindTheme(Tab.Instances.Button.Accent, "Color", "Accents.Main")
@@ -4194,11 +4322,17 @@ function Starlight:CreateWindow(WindowSettings)
 							Groupbox.Instance.PART_Backdrop.Inner.BackgroundTransparency = 0.7
 							Groupbox.Instance.PART_Backdrop.UIStroke.Transparency = 0.6
 						else
-							Groupbox.Instance.PART_Backdrop.BackgroundTransparency = 0
-							Groupbox.Instance.PART_Backdrop.Inner.BackgroundTransparency = 0
+							local card = Starlight.Window.Mascot and 0.3 or 0
+							Groupbox.Instance.PART_Backdrop.BackgroundTransparency = card
+							Groupbox.Instance.PART_Backdrop.Inner.BackgroundTransparency = card
 							Groupbox.Instance.PART_Backdrop.UIStroke.Transparency = 0
 						end
 					end)
+					-- Lite: cards go part see-through so the mascot reads behind them, like VaderUI's
+					if Starlight.Window.Mascot and not mainAcrylic then
+						Groupbox.Instance.PART_Backdrop.BackgroundTransparency = 0.3
+						Groupbox.Instance.PART_Backdrop.Inner.BackgroundTransparency = 0.3
+					end
 				end)
 
 				-- Now removed due to autosizing actually working
@@ -6029,6 +6163,7 @@ function Starlight:CreateWindow(WindowSettings)
 							local Start = Current
 							local Location = X
 							local Loop
+							local lastPercentage -- Lite: a new tween only when the knob moved (upstream: one every frame of the drag)
 							Loop = RunService.Stepped:Connect(function()
 								if Element.SLDragging then
 									Location = Mouse.X
@@ -6064,6 +6199,10 @@ function Starlight:CreateWindow(WindowSettings)
 
 									local percentage = (Location - Element.Instance.PART_Backdrop.AbsolutePosition.X)
 										/ Element.Instance.PART_Backdrop.AbsoluteSize.X
+									if percentage == lastPercentage then
+										return
+									end
+									lastPercentage = percentage
 									Tween(
 										Element.Instance.PART_Backdrop.PART_Progress,
 
