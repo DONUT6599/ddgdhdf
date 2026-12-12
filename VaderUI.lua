@@ -708,6 +708,8 @@ function Library:CreateWindow(Config)
         Position = UDim2.fromOffset(12, 122),
         Size = UDim2.new(0, SideWidth - 24, 1, -134),
         CanvasSize = UDim2.new(),
+        -- engine sizes the canvas: a changed handler errors (lacking capability Plugin) once game code ran on the thread
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ScrollBarThickness = 2,
         ScrollingDirection = Enum.ScrollingDirection.Y,
         Theme = { ScrollBarImageColor3 = "Stroke" },
@@ -718,9 +720,6 @@ function Library:CreateWindow(Config)
         SortOrder = Enum.SortOrder.LayoutOrder,
         Parent = TabList,
     })
-    TabLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-        TabList.CanvasSize = UDim2.fromOffset(0, TabLayout.AbsoluteContentSize.Y)
-    end)
 
     --------------------------- [[ Dropdown Popup ]] ---------------------------
 
@@ -1513,17 +1512,29 @@ function Library:CreateWindow(Config)
 
             local Control = New("Frame", ControlProps(150, 20, { BackgroundTransparency = 1, Parent = Row }))
 
-            local ValueLabel = New("TextLabel", {
+            -- the number is a text box: click it, type a value, Enter (or click away) sets it exactly, clamped and
+            -- rounded like a drag; anything that isn't a number puts the old value back
+            local ValueLabel = New("TextBox", {
                 BackgroundTransparency = 1,
                 AnchorPoint = Vector2.new(1, 0),
                 Position = UDim2.fromScale(1, 0),
                 Size = UDim2.new(0, 38, 1, 0),
                 Font = Enum.Font.Gotham,
                 TextSize = 12,
+                Text = "",
+                ClearTextOnFocus = false,
                 TextXAlignment = Enum.TextXAlignment.Right,
                 Theme = { TextColor3 = "SubText" },
                 Parent = Control,
             })
+            ValueLabel.FocusLost:Connect(function()
+                local Typed = tonumber(ValueLabel.Text)
+                if Typed and Typed ~= Element.Value then
+                    Element:SetValue(Typed)
+                else
+                    ValueLabel.Text = tostring(Element.Value)
+                end
+            end)
 
             local Hit = New("TextButton", {
                 Text = "",
@@ -1756,6 +1767,7 @@ function Library:CreateWindow(Config)
             BackgroundTransparency = 1,
             Size = UDim2.fromScale(1, 1),
             CanvasSize = UDim2.new(),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y, -- see TabList
             ScrollBarThickness = 3,
             ScrollingDirection = Enum.ScrollingDirection.Y,
             Visible = false,
@@ -1768,9 +1780,6 @@ function Library:CreateWindow(Config)
             SortOrder = Enum.SortOrder.LayoutOrder,
             Parent = Tab.Page,
         })
-        Layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-            Tab.Page.CanvasSize = UDim2.fromOffset(0, Layout.AbsoluteContentSize.Y + 8)
-        end)
 
         -- the container was built before the tab table existed; point its methods at it
         local Methods = MakeContainer(Tab)
